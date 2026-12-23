@@ -67,7 +67,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy --target aarch64-linux-android && rustup default 1.98.1
+      - run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy --target aarch64-linux-android,x86_64-linux-android && rustup default 1.98.1
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: crates/ffi
@@ -82,7 +82,7 @@ jobs:
           tool: cargo-ndk
       - run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
         working-directory: crates/ffi
-      - run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" android/build-rust.sh
+      - run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" TARGETS="arm64-v8a x86_64" android/build-rust.sh
       # Signed with a throwaway debug key: for trying out, not for release.
       - run: ./gradlew --no-daemon lintDebug assembleDebug
         working-directory: android
@@ -90,6 +90,22 @@ jobs:
         with:
           name: imago-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Start the app in an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: scripts/android-smoke.sh android/app/build/outputs/apk/debug/app-debug.apk screen.png
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-screen
+          path: screen.png
+          if-no-files-found: ignore
 
   release:
     if: github.ref_type == 'tag'
