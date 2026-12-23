@@ -1,0 +1,12 @@
+[build]
+target = "index.html"
+dist = "dist"
+cargo_profile = "web"
+locked = true
+
+[serve]
+port = 8431
+
+# `trunk serve` for working on the interface, with the API from scripts/dev-server.sh.
+[[proxy]]
+backend = "http://127.0.0.1:8430/api"

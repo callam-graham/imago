@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # The version ruix builds with.
+      - run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown && rustup default 1.98.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked -p imago-web --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo test --locked
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown,x86_64-unknown-linux-musl && rustup default 1.98.1
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: The static programs
+        run: |
+          cargo build --locked --release -p imago-server -p imago-import --target x86_64-unknown-linux-musl
+          mkdir programs
+          for name in imago-server imago-import; do
+            cp "target/x86_64-unknown-linux-musl/release/$name" programs/
+            file "programs/$name"
+            if ldd "programs/$name" 2>&1 | grep "=>"; then exit 1; fi
+            "programs/$name" --version
+          done
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.3
+      - run: cd crates/web && trunk build --release
+      # Packed on every run, to know that it works.
+      - run: scripts/release-files.sh programs crates/web/dist release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release
+          retention-days: 7
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy --target aarch64-linux-android && rustup default 1.98.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/ffi
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+        working-directory: crates/ffi
+      - run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" android/build-rust.sh
+      # Signed with a throwaway debug key: for trying out, not for release.
+      - run: ./gradlew --no-daemon lintDebug assembleDebug
+        working-directory: android
+      - uses: actions/upload-artifact@v7
+        with:
+          name: imago-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+
+  release:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    needs: [server, build, android]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+      # Files that are there already are not replaced: ruix pins their checksums.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          test -f "release/imago-web-${TAG#v}.tar.gz" || { echo "$TAG is not the version in Cargo.toml"; exit 1; }
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --draft --title "imago ${TAG#v}" --generate-notes
+          gh release upload "$TAG" release/*

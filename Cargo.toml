@@ -1,0 +1,69 @@
+[workspace]
+resolver = "3"
+members = ["crates/protocol", "crates/media", "crates/server", "crates/client", "crates/import", "crates/web"]
+# The web interface builds for wasm32-unknown-unknown only.
+default-members = ["crates/protocol", "crates/media", "crates/server", "crates/client", "crates/import"]
+# Android's core has a lock file of its own, so that ruix, which pins the
+# server's crates one by one, has none of the binding generator's.
+exclude = ["crates/ffi"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/callam-graham/imago"
+# ruix builds Rust packages with rustc 1.98.1.
+rust-version = "1.98"
+
+[workspace.dependencies]
+imago-protocol = { path = "crates/protocol" }
+imago-media = { path = "crates/media" }
+imago-client = { path = "crates/client" }
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "fs", "signal", "sync", "time", "io-util"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Painfully slow without it. Not for everything: SurrealDB takes too long.
+[profile.dev.package]
+"*".debug = false
+argon2.opt-level = 2
+blake2.opt-level = 2
+heif-oxide.opt-level = 2
+image.opt-level = 2
+rust_h265.opt-level = 2
+rusty_h264-common.opt-level = 2
+rusty_h264-decoder.opt-level = 2
+sha1.opt-level = 2
+sha2.opt-level = 2
+# Smaller pieces: with the usual 16 its compilation needs more than 5 GB of memory.
+surrealdb-core.codegen-units = 256
+zune-core.opt-level = 2
+zune-jpeg.opt-level = 2
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# The web interface: small rather than fast.
+[profile.web]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

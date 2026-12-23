@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A homelab may have a certificate authority of its own, which its owner
+     installs on the phone, or a VPN and plain HTTP inside it. HTTP is used
+     only if the address that is typed in says so. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -1,0 +1,5 @@
+/target
+/crates/ffi/target
+/crates/web/dist
+/dev
+/data

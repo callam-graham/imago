@@ -1,0 +1,26 @@
+[package]
+name = "imago-web"
+description = "The Imago web interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+console_error_panic_hook = "0.1"
+gloo-net = { version = "0.7", default-features = false, features = ["http", "json"] }
+gloo-timers = { version = "0.4", features = ["futures"] }
+imago-protocol.workspace = true
+js-sys = "0.3"
+leptos = { version = "0.8", features = ["csr"] }
+leptos_router = "0.8"
+serde.workspace = true
+serde_json.workspace = true
+send_wrapper = "0.6"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["DataTransfer", "Document", "DomRect", "DragEvent", "Element", "Event", "File", "FileList", "Headers", "HtmlElement", "HtmlInputElement", "IntersectionObserver", "IntersectionObserverEntry", "IntersectionObserverInit", "KeyboardEvent", "Location", "MouseEvent", "Navigator", "Clipboard", "Request", "RequestInit", "Response", "Window"] }
+
+[lints]
+workspace = true
