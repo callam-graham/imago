@@ -62,7 +62,7 @@ android/build-rust.sh
 ```
 
 Every CI run has an APK among its artifacts, signed with a throwaway key. **It
-has been built but not yet run on a phone.**
+starts in an emulator, and has not yet been used on a phone or with a server.**
 
 ## More
 

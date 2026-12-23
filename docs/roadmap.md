@@ -25,7 +25,7 @@ started unless it says so.
 
 ## The apps
 
-- Running the Android app on a phone. It is only built so far.
+- Using the Android app on a phone. So far it is only known to start, in an emulator.
 - A signed APK with each release.
 - Freeing space on the phone after a backup.
 - Making and sharing albums in the app, which only shows them so far.
