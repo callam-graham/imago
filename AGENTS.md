@@ -56,7 +56,8 @@ cargo test
 (cd crates/web && trunk serve)     # with scripts/dev-server.sh beside it
 ```
 
-The first build compiles SurrealDB, which takes a while and 4 GB of memory.
+The first build compiles SurrealDB, which takes a while and more than 5 GB of
+memory. `cargo clippy` needs half of that; where there is less, let CI run the tests.
 
 A release: raise the version in `Cargo.toml`, commit, and push a tag `vVERSION`.
 CI makes a draft release with the static programs and the web interface.

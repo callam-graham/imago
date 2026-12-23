@@ -50,8 +50,6 @@ rusty_h264-common.opt-level = 2
 rusty_h264-decoder.opt-level = 2
 sha1.opt-level = 2
 sha2.opt-level = 2
-# Smaller pieces: with the usual 16 its compilation needs more than 5 GB of memory.
-surrealdb-core.codegen-units = 256
 zune-core.opt-level = 2
 zune-jpeg.opt-level = 2
 

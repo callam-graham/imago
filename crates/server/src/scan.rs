@@ -26,8 +26,10 @@ pub struct Changes {
 
 pub async fn run(app: AppState, scan_hours: u64, trash_days: u32) {
     let hour = Duration::from_secs(3600);
-    for n in 0u64.. {
-        if n == 0 || (scan_hours > 0 && n % scan_hours == 0) {
+    let mut hours = 0u64;
+    loop {
+        // With 0 hours between scans, this is so the first time only.
+        if hours.is_multiple_of(scan_hours) {
             scan_all(&app).await;
         }
         if trash_days > 0 {
@@ -42,6 +44,7 @@ pub async fn run(app: AppState, scan_hours: u64, trash_days: u32) {
             }
         }
         tokio::time::sleep(hour).await;
+        hours += 1;
     }
 }
 
