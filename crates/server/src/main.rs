@@ -32,7 +32,15 @@ async fn main() -> anyhow::Result<()> {
     std::fs::set_permissions(&args.data, std::fs::Permissions::from_mode(0o700))
         .with_context(|| format!("making {} private", args.data.display()))?;
 
-    let store = Store::open(args.backend()?).await?;
+    // Before anything that takes time: as the first process of a container it would
+    // otherwise not hear SIGTERM, and a database server may be long in coming.
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let store = tokio::select! {
+        store = Store::open(args.backend()?) => store?,
+        _ = terminate.recv() => return Ok(()),
+        _ = interrupt.recv() => return Ok(()),
+    };
     auth::bootstrap(&store, &args.admin_name, args.admin_password_file.as_deref()).await?;
     let mut libraries = Vec::new();
     for library in &args.libraries {
@@ -59,8 +67,6 @@ async fn main() -> anyhow::Result<()> {
     previews::start(&app, args.workers.unwrap_or(half));
     tokio::spawn(scan::run(app, args.scan_hours, args.trash_days));
 
-    let mut terminate = signal(SignalKind::terminate())?;
-    let mut interrupt = signal(SignalKind::interrupt())?;
     let (stop, stopped) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
         tokio::select! { _ = terminate.recv() => {}, _ = interrupt.recv() => {} }
