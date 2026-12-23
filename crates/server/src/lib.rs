@@ -39,12 +39,29 @@ pub struct App {
 
 pub type AppState = Arc<App>;
 
+/// See a request through when whoever sent it has gone. Stopped halfway through a
+/// write, the database would have what memory has not, or a photo a file and no row.
+async fn finish(request: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    match tokio::spawn(next.run(request)).await {
+        Ok(response) => response,
+        Err(e) => {
+            tracing::error!("a request failed: {e}");
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
 pub fn router(app: AppState, web: Option<PathBuf>) -> anyhow::Result<Router> {
     let mut router = Router::new()
         // Photos are compressed already.
         .nest(
             "/api",
-            api::routes().layer(CompressionLayer::new()).merge(media::routes()).merge(share::routes()),
+            api::routes()
+                .layer(axum::middleware::from_fn(finish))
+                .layer(CompressionLayer::new())
+                .merge(media::routes())
+                .merge(share::routes().layer(axum::middleware::from_fn(finish))),
         )
         .with_state(app);
     if let Some(dir) = web {

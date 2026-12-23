@@ -30,7 +30,7 @@ started unless it says so.
 - Freeing space on the phone after a backup.
 - Making and sharing albums in the app, which only shows them so far.
 - Sharing to Imago from other apps.
-- Choosing several photos with the keyboard in the web interface.
+- Choosing a whole range of photos in the web interface with one click.
 
 ## The server
 

@@ -25,6 +25,9 @@ const SCHEMA: u64 = 1;
 /// Documents written in one transaction.
 const BATCH: usize = 200;
 
+/// How long a database server may take to say that it is there.
+const ANSWER: Duration = Duration::from_secs(5);
+
 const DEFINITIONS: &str = "
     DEFINE TABLE IF NOT EXISTS user SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS session SCHEMALESS;
@@ -296,6 +299,12 @@ impl Connection {
 
     /// Everything run here can be run twice, so a lost connection is not an error yet.
     async fn run(&self, sql: &str, binds: &[(&str, Value)]) -> anyhow::Result<surrealdb::IndexedResults> {
+        if self.login.is_some() {
+            // While a server is away the client holds queries back, for as long as it
+            // takes. Better to say so than to write long after someone gave up.
+            let answer = tokio::time::timeout(ANSWER, self.db.health()).await;
+            answer.context("the database does not answer")??;
+        }
         match self.once(sql, binds).await {
             Err(e) if self.login.is_some() => {
                 tracing::warn!("signing in to the database again: {e:#}");
@@ -320,12 +329,13 @@ impl<T: Document> Table<T> {
         // A page at a time: a server has a limit on the size of an answer.
         let mut after = String::new();
         loop {
-            let page = format!(
-                "SELECT *, record::id(id) AS id FROM {} WHERE id > type::record('{}', $after)
-                 ORDER BY id LIMIT 1000",
-                T::TABLE,
-                T::TABLE
-            );
+            // There is no record with an empty id to be after.
+            let from = match after.as_str() {
+                "" => String::new(),
+                _ => format!("WHERE id > type::record('{}', $after)", T::TABLE),
+            };
+            let page =
+                format!("SELECT *, record::id(id) AS id FROM {} {from} ORDER BY id LIMIT 1000", T::TABLE);
             let found: Vec<Value> = connection.run(&page, &[("after", json!(after))]).await?.take(0)?;
             let full = found.len() == 1000;
             for value in found {

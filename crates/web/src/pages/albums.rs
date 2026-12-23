@@ -217,6 +217,9 @@ fn Sharing(
             <div class="panel" role="dialog" aria-label="Share album" on:click=|e| e.stop_propagation()>
                 <h1>"Share album"</h1>
                 <h2>"People here"</h2>
+                <Show when=move || users.get().and_then(Result::ok).is_some_and(|u| u.len() < 2)>
+                    <p class="quiet">"Nobody else has an account here yet."</p>
+                </Show>
                 <ul class="list">{people}</ul>
                 <h2>"Links"</h2>
                 <p class="quiet">"Anyone with a link can look at the album, without an account."</p>

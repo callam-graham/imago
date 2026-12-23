@@ -114,6 +114,7 @@ pub fn TrashPage() -> impl IntoView {
             {move || problem.get().map(|e| view! { <span class="error">{e}</span> })}
             <button class="danger" on:click=empty>"Empty trash"</button>
         </div>
+        <p class="quiet">"Photos in external libraries are only hidden here. Their files are not Imago's to delete."</p>
         <Photos filter=Signal::stored(Filter { trashed: true, ..Default::default() }) empty="The trash is empty." />
     }
 }
