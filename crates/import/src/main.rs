@@ -88,6 +88,7 @@ async fn main() -> anyhow::Result<ExitCode> {
     tracing_subscriber::fmt().with_env_filter(filter).without_time().with_writer(std::io::stderr).init();
     let args = Args::parse();
     let from = source(&args)?;
+    let dry_run = args.dry_run;
     let mut imago = Client::new(&args.imago, None)?;
     let login = LoginRequest {
         username: args.user,
@@ -97,7 +98,7 @@ async fn main() -> anyhow::Result<ExitCode> {
     imago.login(&login).await.context("signing in to Imago")?;
 
     let import = Import::new(from, imago.clone(), args.parallel);
-    let result = import.run(args.dry_run).await;
+    let result = import.run(dry_run).await;
     // A session that nobody will use again.
     let _ = imago.logout().await;
     let report = result?;
@@ -108,7 +109,11 @@ async fn main() -> anyhow::Result<ExitCode> {
     if report.problems.is_empty() {
         return Ok(ExitCode::SUCCESS);
     }
-    println!("{} things were left out; another run tries them again:", report.problems.len());
+    if dry_run {
+        println!("{} things would be left out:", report.problems.len());
+    } else {
+        println!("{} things were left out; another run tries them again:", report.problems.len());
+    }
     report.problems.iter().for_each(|p| println!("- {p}"));
     Ok(ExitCode::FAILURE)
 }

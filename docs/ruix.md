@@ -20,7 +20,7 @@ and none of that fits WASI 0.2.
 | Signals | Ends on SIGTERM, even while files are being sent |
 | Logs | Standard error, one line for each event. `IMAGO_LOG=debug` for more |
 | Cryptography | The server speaks no TLS. The app and the importer: rustls with aws-lc-rs, which prefers X25519MLKEM768. Passwords: Argon2id |
-| Build | `cargo build --release --locked -p imago-server`; no network, no Node. The web interface is a separate archive of static files for `--web`, attached to each release |
+| Build | `cargo build --release --locked -p imago-server -p imago-import`; no network, no Node. The web interface is a separate archive of static files for `--web`, attached to each release |
 
 ## Which database
 
@@ -36,9 +36,9 @@ Moving from one kind to the other later has no tool yet.
 
 ## The package and the service
 
-They belong in the ruix channel, as `scheme/lib/imago.scm` and
-`scheme/lib/services/imago.scm`, pinning a release. **They are not written
-yet**, as there is no release. The service is meant to look like this:
+They are in the ruix channel: `scheme/lib/imago.scm` pins a release, and
+`scheme/lib/services/imago.scm` runs it as the account `imago` in a container
+without a network. `scheme/systems/photos.scm` there is a whole machine with it:
 
 ```scheme
 (service imago-service-type
@@ -49,6 +49,10 @@ yet**, as there is no release. The service is meant to look like this:
          (reverse-proxy-configuration
           (list (proxy-route "photos.example.org" (unix-backend "/run/imago" "http.sock")))))
 ```
+
+The administrator's first password is the secret `imago/admin`. A library is left
+out until its user exists: create the user, then restart the service. The machine
+also gets the command `imago-import`, for [moving from Immich](immich.md).
 
 An upload can take minutes, and the proxy passes it on as it arrives, without
 a limit on its size. The Android app trusts the certificates the phone trusts,

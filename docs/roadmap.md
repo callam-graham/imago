@@ -44,4 +44,5 @@ started unless it says so.
 
 ## On ruix
 
-- The package and the service, with the first release.
+- Building the web interface there, rather than taking it from the release.
+- Trying the service in a virtual machine, as ruix does with its own.
