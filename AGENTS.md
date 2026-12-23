@@ -27,7 +27,7 @@ section, not into a workaround.
   this repository. Check the licences of decoders too: some are AGPL.
 - **The server's workspace builds with Rust 1.98**, which is what ruix has, as
   static musl programs. `Cargo.lock` is committed, and nothing may download in a build.
-- **Tests use no network.** The importer's run against a made-up Immich.
+- **Tests use no network.** The importer's run against a made-up Immich and made-up backups of it.
 - **All SurrealQL is in `crates/server/src/store.rs`.** If stored documents
   change shape, raise `SCHEMA` and write the migration.
 - **What people see is their own**, or shared with them. Every new route needs a

@@ -13,7 +13,7 @@
 | `media` | What a file is, what it says about itself, and previews of it. Knows nothing of servers |
 | `server` | The HTTP interface, the database, scans and the queue of previews |
 | `client` | The HTTP interface from the other side, for the importer and the app |
-| `import` | `imago-import`, which copies an [Immich library](immich.md) |
+| `import` | `imago-import`, which copies an [Immich library](immich.md) from a backup, or from Immich as it runs |
 | `web` | The web interface: static files that the server hands out |
 | `ffi` | The Android app's core. A workspace of its own, as it is built for another machine |
 

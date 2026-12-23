@@ -20,7 +20,7 @@ finding faces and searching by what a photo shows.
   without ffmpeg or any other program. Live photos are kept together.
 - **An Android app** that backs up the phone's photos in the background.
 - **Moving from Immich**: photos, albums, favourites, people and descriptions
-  [come along](docs/immich.md).
+  [come along](docs/immich.md), from a backup, without Immich running.
 - **One program and one directory.** The database, SurrealDB, is inside. A
   SurrealDB server can be used instead.
 

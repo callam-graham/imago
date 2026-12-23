@@ -1,7 +1,10 @@
 //! Copies one person's Immich library to Imago: photos and videos, and what
-//! has been said about them. It only reads from Immich, and can be stopped
-//! and started again: what is finished is not done twice.
+//! has been said about them. It reads a backup of Immich, or Immich itself
+//! while it runs, and changes neither. It can be stopped and started again:
+//! what is finished is not done twice.
 
+pub mod backup;
+pub mod dump;
 pub mod immich;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -17,10 +20,11 @@ use imago_protocol::{
 };
 use serde_json::json;
 use sha1::{Digest, Sha1};
-use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
-use crate::immich::{Album, Asset, Immich, Person};
+use crate::backup::Backup;
+use crate::immich::{Album, Asset, Face as ImmichFace, Immich, Person, User};
 
 fn origin(immich_id: &str) -> String {
     format!("immich:{immich_id}")
@@ -37,8 +41,127 @@ pub struct Report {
     pub problems: Vec<String>,
 }
 
+/// Where a library comes from.
+pub enum Source {
+    Live(Immich),
+    Backup(Box<Backup>),
+}
+
+impl Source {
+    async fn me(&self) -> anyhow::Result<User> {
+        match self {
+            Self::Live(immich) => immich.me().await.context("signing in to Immich"),
+            Self::Backup(backup) => Ok(backup.me().clone()),
+        }
+    }
+
+    async fn list(&self) -> anyhow::Result<Vec<Asset>> {
+        match self {
+            Self::Live(immich) => list_live(immich).await,
+            Self::Backup(backup) => Ok(backup.assets()),
+        }
+    }
+
+    /// With what a list leaves out, tags among them.
+    async fn asset(&self, asset: &Asset) -> anyhow::Result<Asset> {
+        match self {
+            Self::Live(immich) => immich.asset(&asset.id).await,
+            Self::Backup(_) => Ok(asset.clone()),
+        }
+    }
+
+    async fn albums(&self) -> anyhow::Result<Vec<Album>> {
+        match self {
+            Self::Live(immich) => immich.albums().await.context("listing Immich's albums"),
+            Self::Backup(backup) => Ok(backup.albums()),
+        }
+    }
+
+    /// The identifiers of what is in an album, as far as this person can see it.
+    async fn inside(&self, album: &Album) -> anyhow::Result<Vec<String>> {
+        let immich = match self {
+            Self::Live(immich) => immich,
+            Self::Backup(backup) => return Ok(backup.inside(&album.id)),
+        };
+        let mut query = json!({ "albumIds": [album.id], "size": 1000 });
+        let mut inside = Vec::new();
+        for visibility in ["timeline", "archive"] {
+            query["visibility"] = json!(visibility);
+            inside.extend(immich.search(&query).await?.into_iter().map(|a| a.id));
+        }
+        Ok(inside)
+    }
+
+    async fn faces(&self, asset: &str) -> anyhow::Result<Vec<ImmichFace>> {
+        match self {
+            Self::Live(immich) => immich.faces(asset).await,
+            Self::Backup(backup) => Ok(backup.faces(asset)),
+        }
+    }
+
+    /// The original, and its SHA-1 as Immich writes it.
+    async fn original(&self, asset: &Asset) -> anyhow::Result<(tokio::fs::File, String)> {
+        let mut sha1 = Sha1::new();
+        let mut file = match self {
+            Self::Live(immich) => {
+                let mut file = tokio::fs::File::from_std(tempfile::tempfile()?);
+                let mut response = immich.original(&asset.id).await?;
+                while let Some(chunk) = response.chunk().await.context("downloading from Immich")? {
+                    sha1.update(&chunk);
+                    file.write_all(&chunk).await?;
+                }
+                file.flush().await?;
+                file
+            }
+            Self::Backup(backup) => {
+                let path = backup.original(&asset.id)?;
+                let mut file = tokio::fs::File::open(&path)
+                    .await
+                    .with_context(|| format!("opening {}", path.display()))?;
+                let mut buffer = vec![0; 1 << 18];
+                loop {
+                    let read = file
+                        .read(&mut buffer)
+                        .await
+                        .with_context(|| format!("reading {}", path.display()))?;
+                    if read == 0 {
+                        break;
+                    }
+                    sha1.update(&buffer[..read]);
+                }
+                file
+            }
+        };
+        file.rewind().await?;
+        Ok((file, base64::engine::general_purpose::STANDARD.encode(sha1.finalize())))
+    }
+}
+
+/// Everything in the library, without what is behind Immich's PIN.
+async fn list_live(immich: &Immich) -> anyhow::Result<Vec<Asset>> {
+    let mut assets: BTreeMap<String, Asset> = BTreeMap::new();
+    for visibility in ["hidden", "timeline", "archive"] {
+        for deleted in [false, true] {
+            let mut query = json!({
+                "visibility": visibility, "withExif": true, "withPeople": true, "size": 1000,
+            });
+            if deleted {
+                // On its own, this would not find it in every version.
+                query["withDeleted"] = json!(true);
+                query["trashedAfter"] = json!("1970-01-01T00:00:00.000Z");
+            }
+            for mut asset in immich.search(&query).await.context("listing Immich's assets")? {
+                asset.visibility = visibility.to_owned();
+                asset.is_trashed |= deleted;
+                assets.insert(asset.id.clone(), asset);
+            }
+        }
+    }
+    Ok(assets.into_values().collect())
+}
+
 pub struct Import {
-    pub immich: Immich,
+    pub from: Source,
     pub imago: Client,
     /// Files on their way at the same time.
     pub parallel: usize,
@@ -46,31 +169,8 @@ pub struct Import {
 }
 
 impl Import {
-    pub fn new(immich: Immich, imago: Client, parallel: usize) -> Self {
-        Self { immich, imago, parallel: parallel.max(1), people: Mutex::default() }
-    }
-
-    /// Everything in the library, without what is behind Immich's PIN.
-    async fn list(&self) -> anyhow::Result<Vec<Asset>> {
-        let mut assets: BTreeMap<String, Asset> = BTreeMap::new();
-        for visibility in ["hidden", "timeline", "archive"] {
-            for deleted in [false, true] {
-                let mut query = json!({
-                    "visibility": visibility, "withExif": true, "withPeople": true, "size": 1000,
-                });
-                if deleted {
-                    // On its own, this would not find it in every version.
-                    query["withDeleted"] = json!(true);
-                    query["trashedAfter"] = json!("1970-01-01T00:00:00.000Z");
-                }
-                for mut asset in self.immich.search(&query).await.context("listing Immich's assets")? {
-                    asset.visibility = visibility.to_owned();
-                    asset.is_trashed |= deleted;
-                    assets.insert(asset.id.clone(), asset);
-                }
-            }
-        }
-        Ok(assets.into_values().collect())
+    pub fn new(from: Source, imago: Client, parallel: usize) -> Self {
+        Self { from, imago, parallel: parallel.max(1), people: Mutex::default() }
     }
 
     /// Which of these are done, as pairs of Immich's and Imago's identifiers.
@@ -87,17 +187,29 @@ impl Import {
     }
 
     pub async fn run(&self, dry_run: bool) -> anyhow::Result<Report> {
-        let me = self.immich.me().await.context("signing in to Immich")?;
-        let assets = self.list().await?;
+        let me = self.from.me().await?;
+        let assets = self.from.list().await?;
         let mut ids = self.done(&assets).await.context("asking Imago what it has")?;
         let mut report = Report { found: assets.len(), before: ids.len(), ..Default::default() };
-        let albums = self.immich.albums().await.context("listing Immich's albums")?;
+        let albums = self.from.albums().await?;
         tracing::info!(
             "{} assets and {} albums in Immich; {} are here already",
             assets.len(),
             albums.len(),
             ids.len()
         );
+        if let Source::Backup(backup) = &self.from {
+            if backup.locked > 0 {
+                report.problems.push(format!("{} in Immich's locked folder", backup.locked));
+            }
+            if dry_run {
+                for asset in assets.iter().filter(|a| !ids.contains_key(&a.id)) {
+                    if let Err(e) = backup.original(&asset.id) {
+                        report.problems.push(format!("{} ({}): {e:#}", asset.original_file_name, asset.id));
+                    }
+                }
+            }
+        }
         if dry_run {
             return Ok(report);
         }
@@ -145,8 +257,7 @@ impl Import {
     /// Imago's identifier of a copy that is complete.
     async fn copy(&self, asset: &Asset, done: &HashMap<String, String>) -> anyhow::Result<String> {
         ensure!(!asset.is_offline, "Immich says that the original is not there");
-        // The list leaves some things out, tags among them.
-        let full = self.immich.asset(&asset.id).await?;
+        let full = self.from.asset(asset).await?;
 
         let id = self.transfer(asset).await?;
         if !full.people.is_empty() || !asset.people.is_empty() {
@@ -166,15 +277,7 @@ impl Import {
     }
 
     async fn transfer(&self, asset: &Asset) -> anyhow::Result<String> {
-        let mut file = tokio::fs::File::from_std(tempfile::tempfile()?);
-        let mut response = self.immich.original(&asset.id).await?;
-        let mut sha1 = Sha1::new();
-        while let Some(chunk) = response.chunk().await.context("downloading from Immich")? {
-            sha1.update(&chunk);
-            file.write_all(&chunk).await?;
-        }
-        file.flush().await?;
-        let found = base64::engine::general_purpose::STANDARD.encode(sha1.finalize());
+        let (mut file, found) = self.from.original(asset).await?;
         // For its external libraries, Immich has a checksum of the path and not of the file.
         if found != asset.checksum && asset.library_id.is_none() {
             // Copied all the same: a damaged photo is better than none.
@@ -184,7 +287,6 @@ impl Import {
                 asset.id
             );
         }
-        file.rewind().await?;
         let sha256 = imago_client::sha256(&mut file).await?;
         file.rewind().await?;
         let query = UploadQuery {
@@ -215,7 +317,7 @@ impl Import {
 
     async fn faces(&self, asset: &Asset, id: &str) -> anyhow::Result<()> {
         let mut faces = Vec::new();
-        for face in self.immich.faces(&asset.id).await? {
+        for face in self.from.faces(&asset.id).await? {
             if !(face.image_width > 0.0 && face.image_height > 0.0) {
                 continue;
             }
@@ -274,14 +376,8 @@ impl Import {
                 return Ok(());
             }
         };
-        let mut query = json!({ "albumIds": [album.id], "size": 1000 });
-        let mut inside: Vec<String> = Vec::new();
-        for visibility in ["timeline", "archive"] {
-            query["visibility"] = json!(visibility);
-            inside.extend(
-                self.immich.search(&query).await?.into_iter().filter_map(|a| ids.get(&a.id).cloned()),
-            );
-        }
+        let inside: Vec<String> =
+            self.from.inside(album).await?.iter().filter_map(|id| ids.get(id).cloned()).collect();
         // What others have put in is theirs to import.
         if here.can_edit {
             for batch in inside.chunks(MAX_BATCH) {
